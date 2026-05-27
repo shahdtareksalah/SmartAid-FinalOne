@@ -16,11 +16,15 @@ import { Button } from '../components/Button';
 import { colors } from '../theme/colors';
 import { apiPost, saveTokens } from '../api/client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useContext } from 'react';
+import { AuthContext } from '../context/AuthContext';
+import { apiGet } from '../api/client';
 
 export function LoginScreen({ navigation }: any) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const auth = useContext(AuthContext);
 
   const handleSignIn = async () => {
     if (!email || !password) {
@@ -40,12 +44,14 @@ export function LoginScreen({ navigation }: any) {
         if (data && typeof data === 'object') {
           const tokenPayload = data as { access?: string; refresh?: string };
           await saveTokens({ access: tokenPayload.access, refresh: tokenPayload.refresh });
-          await AsyncStorage.setItem('user_profile', JSON.stringify(data));
+        }
+        const { response: meRes, data: meData } = await apiGet('/users/me/');
+        if (meRes.ok && meData) {
+          auth.setUser(meData as any);
         }
         navigation.replace('Home');
         return;
       }
-
 
       const apiMessage =
         (data && typeof data === 'object' && ('message' in data || 'detail' in data)

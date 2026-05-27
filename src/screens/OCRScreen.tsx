@@ -27,7 +27,15 @@ export function OCRScreen({ navigation, route }: Props) {
 
   const readText = (text: string) => {
     if (text.trim()) {
-      Speech.speak(text, { language: 'en' });
+      // فحص سريع: هل النص فيه حروف عربية؟
+      const isArabic = /[\u0600-\u06FF]/.test(text);
+
+      Speech.speak(text, { 
+        // لو عربي نستخدم 'ar'، لو إنجليزي نستخدم 'en'
+        language: isArabic ? 'ar' : 'en', 
+        pitch: 1.0,
+        rate: 0.9, // سرعة هادية شوية عشان مستخدم SmartAid يلحق يجمع
+      });
     }
   };
 
@@ -155,6 +163,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.cardDark,
   },
   overlayTitle: { color: colors.white, fontWeight: '700', marginBottom: 8 },
-  overlayText: { color: colors.textLight, lineHeight: 20, minHeight: 60 },
+  overlayText: { 
+    color: colors.textLight, 
+    lineHeight: 20, 
+    minHeight: 60,
+    // التعديل هنا
+    textAlign: 'right',        // يخلي الكلام يبدأ من اليمين
+    writingDirection: 'rtl',    // يظبط ترتيب الحروف العربية المشبوكة
+  },
   footer: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+
 });

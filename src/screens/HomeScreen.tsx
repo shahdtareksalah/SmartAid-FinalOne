@@ -10,7 +10,7 @@ import { AuthContext } from '../context/AuthContext';
 export function HomeScreen({ navigation }: any) {
   const { sendEmergency } = useSafety();
   const auth = useContext(AuthContext);
-  const username = auth?.user?.username || 'Guest';
+  const username = auth?.user?.full_name || 'Guest';
 
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingSpeech, setIsProcessingSpeech] = useState(false);

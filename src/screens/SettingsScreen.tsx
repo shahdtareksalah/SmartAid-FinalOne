@@ -116,7 +116,7 @@ export function SettingsScreen({ navigation }: Props) {
             icon={<Ionicons name="notifications-outline" size={22} color={colors.primary} />}
             title="Notifications"
             subtitle="Manage alert preferences"
-            onPress={() => {}}
+            onPress={() => navigation.navigate('AlertHistory')}
           />
           <SettingsRow
             icon={<Ionicons name="lock-closed-outline" size={22} color={colors.primary} />}

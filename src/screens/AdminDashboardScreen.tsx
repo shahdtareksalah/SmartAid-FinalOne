@@ -1,69 +1,54 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card } from '../components/Card';
 import { colors } from '../theme/colors';
-import { useSafety } from '../context/SafetyContext';
+import { fetchDashboardStats, type DashboardStatsResponse } from '../api/client';
 
-const METRICS = [
-  {
-    key: 'users',
-    label: 'Total Users',
-    value: '2,847',
-    change: '+12%',
-    positive: true,
-    icon: 'people-outline',
-  },
-  {
-    key: 'children',
-    label: 'Children Monitored',
-    value: '1,432',
-    change: '+8%',
-    positive: true,
-    icon: 'people-outline',
-  },
-  {
-    key: 'emergency',
-    label: 'Emergency Cases',
-    value: '18',
-    change: '-23%',
-    positive: false,
-    icon: 'notifications-outline',
-  },
-  {
-    key: 'ai',
-    label: 'AI Events',
-    value: '3,291',
-    change: '+34%',
-    positive: true,
-    icon: 'flash-outline',
-  },
-];
+function formatStat(n: number) {
+  return Number.isFinite(n) ? n.toLocaleString() : '0';
+}
 
-// Simple bar chart data: 6am, 9am, 12pm, 3pm, 6pm, 9pm
-const CHART_VALUES = [0, 42, 38, 55, 45, 25];
-const CHART_LABELS = ['6am', '9am', '12pm', '3pm', '6pm', '9pm'];
-const MAX_BAR = 60;
+function BarChart({
+  values,
+  labels,
+  maxBar,
+}: {
+  values: number[];
+  labels: string[];
+  maxBar: number;
+}) {
+  const safeMax = maxBar > 0 ? maxBar : 1;
+  const displayValues = values.length > 0 ? values : [0];
+  const displayLabels = labels.length > 0 ? labels : ['—'];
 
-function BarChart() {
   return (
     <View style={chartStyles.container}>
       <View style={chartStyles.barsRow}>
-        {CHART_VALUES.map((v, i) => (
+        {displayValues.map((v, i) => (
           <View key={i} style={chartStyles.barWrapper}>
             <View
               style={[
                 chartStyles.bar,
-                { height: `${(v / MAX_BAR) * 100}%` },
+                { height: `${(v / safeMax) * 100}%` },
               ]}
             />
           </View>
         ))}
       </View>
       <View style={chartStyles.labelsRow}>
-        {CHART_LABELS.map((label, i) => (
-          <Text key={i} style={chartStyles.label}>{label}</Text>
+        {displayLabels.map((label, i) => (
+          <Text key={i} style={chartStyles.label}>
+            {label}
+          </Text>
         ))}
       </View>
     </View>
@@ -111,11 +96,61 @@ const chartStyles = StyleSheet.create({
 });
 
 export function AdminDashboardScreen({ navigation }: any) {
-  const { emergencyHistory, fetchEmergencyHistory } = useSafety();
+  const [stats, setStats] = useState<DashboardStatsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchDashboardStats();
+      setStats(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load dashboard.');
+      setStats(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    void fetchEmergencyHistory();
-  }, [fetchEmergencyHistory]);
+    void load();
+  }, [load]);
+
+  const metrics = useMemo(() => {
+    if (!stats) return [];
+    return [
+      {
+        key: 'users',
+        label: 'Total Users',
+        value: formatStat(stats.total_users),
+        icon: 'people-outline',
+      },
+      {
+        key: 'children',
+        label: 'Children Monitored',
+        value: formatStat(stats.children_monitored),
+        icon: 'people-outline',
+      },
+      {
+        key: 'emergency',
+        label: 'Emergency Cases',
+        value: formatStat(stats.emergency_cases),
+        icon: 'notifications-outline',
+      },
+      {
+        key: 'ai',
+        label: 'AI Events',
+        value: formatStat(stats.ai_events),
+        icon: 'flash-outline',
+      },
+    ];
+  }, [stats]);
+
+  const chartValues = stats?.chart_data?.map((p) => p.count) ?? [];
+  const chartLabels = stats?.chart_data?.map((p) => p.time) ?? [];
+  const maxBar = chartValues.length > 0 ? Math.max(...chartValues, 1) : 1;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -145,65 +180,78 @@ export function AdminDashboardScreen({ navigation }: any) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.metricsGrid}>
-          {METRICS.map((m) => (
-            <Card key={m.key} style={styles.metricCard}>
-              <Ionicons
-                name={m.icon as any}
-                size={22}
-                color={m.key === 'emergency' ? colors.emergency : colors.primary}
-              />
-              <Text style={styles.metricLabel}>{m.label}</Text>
-              <Text style={styles.metricValue}>{m.value}</Text>
-              <View style={styles.changeRow}>
-                <Ionicons
-                  name={m.positive ? 'trending-up' : 'trending-down'}
-                  size={16}
-                  color={m.positive ? colors.success : colors.emergency}
-                />
-                <Text
-                  style={[
-                    styles.metricChange,
-                    { color: m.positive ? colors.success : colors.emergency },
-                  ]}
-                >
-                  {m.change}
-                </Text>
-              </View>
-            </Card>
-          ))}
-        </View>
+        {error ? (
+          <Text
+            style={[styles.headerSub, { paddingHorizontal: 12, marginBottom: 8 }]}
+            accessibilityRole="alert"
+          >
+            {error}
+          </Text>
+        ) : null}
 
-        <Card>
-          <View style={styles.chartHeader}>
-            <Text style={styles.chartTitle}>AI Detection Events</Text>
-            <TouchableOpacity style={styles.filterBtn}>
-              <Ionicons name="filter-outline" size={18} color={colors.textPrimary} />
-              <Text style={styles.filterText}>Filter</Text>
-            </TouchableOpacity>
+        {loading && !stats ? (
+          <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={colors.primary} />
           </View>
-          <BarChart />
-        </Card>
+        ) : null}
 
-        <Card>
-          <View style={styles.logsHeader}>
-            <Text style={styles.logsTitle}>System Logs</Text>
-            <TouchableOpacity style={styles.viewAllBtn}>
-              <Text style={styles.viewAllBtnText}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          {emergencyHistory.map((log, i) => (
-            <View key={i} style={styles.logRow}>
-              <View style={[styles.logBadge, { backgroundColor: colors.logCritical }]}>
-                <Text style={styles.logBadgeText}>{String(log.level ?? 'Alert')}</Text>
-              </View>
-              <Text style={styles.logMessage} numberOfLines={1}>
-                {String(log.message ?? log.reason ?? 'Emergency event')}
-              </Text>
-              <Text style={styles.logTime}>{String(log.time ?? log.created_at ?? '')}</Text>
+        {stats ? (
+          <>
+            <View style={styles.metricsGrid}>
+              {metrics.map((m) => (
+                <Card key={m.key} style={styles.metricCard}>
+                  <Ionicons
+                    name={m.icon as any}
+                    size={22}
+                    color={m.key === 'emergency' ? colors.emergency : colors.primary}
+                  />
+                  <Text style={styles.metricLabel}>{m.label}</Text>
+                  <Text style={styles.metricValue}>{m.value}</Text>
+                  <View style={styles.changeRow}>
+                    <Ionicons name="remove" size={16} color={colors.textSecondary} />
+                    <Text style={[styles.metricChange, { color: colors.textSecondary }]}>—</Text>
+                  </View>
+                </Card>
+              ))}
             </View>
-          ))}
-        </Card>
+
+            <Card>
+              <View style={styles.chartHeader}>
+                <Text style={styles.chartTitle}>AI Detection Events</Text>
+                <TouchableOpacity style={styles.filterBtn}>
+                  <Ionicons name="filter-outline" size={18} color={colors.textPrimary} />
+                  <Text style={styles.filterText}>Filter</Text>
+                </TouchableOpacity>
+              </View>
+              <BarChart values={chartValues} labels={chartLabels} maxBar={maxBar} />
+            </Card>
+
+            <Card>
+              <View style={styles.logsHeader}>
+                <Text style={styles.logsTitle}>System Logs</Text>
+                <TouchableOpacity style={styles.viewAllBtn}>
+                  <Text style={styles.viewAllBtnText}>View All</Text>
+                </TouchableOpacity>
+              </View>
+              {(stats.recent_logs ?? []).map((log, i) => {
+                const badgeLabel = log.alert_type.split(/\s+/)[0] || 'Log';
+                return (
+                  <View key={`${log.timestamp}-${i}`} style={styles.logRow}>
+                    <View style={[styles.logBadge, { backgroundColor: colors.logCritical }]}>
+                      <Text style={styles.logBadgeText} numberOfLines={1}>
+                        {badgeLabel}
+                      </Text>
+                    </View>
+                    <Text style={styles.logMessage} numberOfLines={1}>
+                      {log.alert_type}
+                    </Text>
+                    <Text style={styles.logTime}>{log.timestamp}</Text>
+                  </View>
+                );
+              })}
+            </Card>
+          </>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

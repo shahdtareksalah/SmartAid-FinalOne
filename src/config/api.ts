@@ -10,9 +10,11 @@ const IOS_FALLBACK_BASE_URLS = ['http://127.0.0.1:8000'];
 
 export const buildApiUrl = (path: string) => `${API_BASE_URL}${path}`;
 
+
 export const API_ENDPOINTS = {
   register: buildApiUrl('/users/register/'),
   login: buildApiUrl('/users/login/'),
+  dashboardStats: buildApiUrl('/dashboard/stats/'),
 };
 
 const getFallbackBaseUrls = () => {

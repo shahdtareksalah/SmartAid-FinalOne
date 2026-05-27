@@ -4,7 +4,21 @@ export const API_BASE_URL = 'http://192.168.1.74:8000';
 export const API_PATHS = {
   read: '/ai/read/',
   describe: '/ai/describe/',
+  dashboardStats: '/users/dashboard/stats/',
 } as const;
+
+export type DashboardChartPoint = { time: string; count: number };
+export type DashboardRecentLog = { alert_type: string; timestamp: string };
+
+export type DashboardStatsResponse = {
+  total_users: number;
+  children_monitored: number;
+  emergency_cases: number;
+  ai_events: number;
+  chart_data: DashboardChartPoint[];
+  recent_logs: DashboardRecentLog[];
+};
+
 const ACCESS_TOKEN_KEY = 'smartaid_access_token';
 const REFRESH_TOKEN_KEY = 'smartaid_refresh_token';
 
@@ -91,6 +105,7 @@ export async function apiRequest(path: string, options: RequestOptions = {}) {
 
   const execute = async (token: string | null) => {
     const headers: Record<string, string> = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
+    
     if (customHeaders) {
       Object.assign(headers, customHeaders);
     } if (requiresAuth && token) {
@@ -159,4 +174,15 @@ export function extractApiErrorMessage(data: unknown, status: number) {
 
   if (status === 400) return 'Bad request. Please capture a valid image and try again.';
   return `Request failed with status ${status}.`;
+}
+
+export async function fetchDashboardStats(): Promise<DashboardStatsResponse> {
+  const { response, data } = await apiGet(API_PATHS.dashboardStats);
+  if (!response.ok) {
+    throw new Error(extractApiErrorMessage(data, response.status));
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('Invalid response from server.');
+  }
+  return data as DashboardStatsResponse;
 }

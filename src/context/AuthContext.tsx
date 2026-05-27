@@ -1,7 +1,9 @@
 import React, { createContext, useState, ReactNode } from 'react';
 
 type User = {
-  username: string;
+  id: string;
+  full_name: string;
+  role: string;
 };
 
 type AuthContextType = {
@@ -10,12 +12,13 @@ type AuthContextType = {
 };
 
 export const AuthContext = createContext<AuthContextType>({
-  user: { username: 'Sarah Johnson' },
+  user: null,
   setUser: () => {},
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>({ username: 'Sarah Johnson' });
+  const [user, setUser] = useState<User | null>(null);
+
   return (
     <AuthContext.Provider value={{ user, setUser }}>
       {children}
