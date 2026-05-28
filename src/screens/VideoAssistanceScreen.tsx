@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback, useState } from 'react';
+import React, { useEffect, useCallback, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,15 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { Button } from '../components/Button';
 import { colors } from '../theme/colors';
+import { API_BASE_URL } from '../api/client';
 
 // Voice and Speech
 import Voice, { SpeechResultsEvent, SpeechErrorEvent } from '@react-native-voice/voice';
 import * as Speech from 'expo-speech';
+
+const BACKEND_WS_URL = API_BASE_URL
+  .replace('http://', 'ws://')
+  .replace('https://', 'wss://') + '/ws/alerts';
 
 type Props = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'CameraAssistance'>;
@@ -29,6 +34,19 @@ export function VideoAssistanceScreen({ navigation }: Props) {
   const [isAssistanceActive, setIsAssistanceActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [pulseAnim] = useState(new Animated.Value(1));
+
+  // New State & Animation State
+  const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+  const [lastAlert, setLastAlert] = useState('');
+  const alertFadeAnim = useRef(new Animated.Value(0)).current;
+
+  // Refs
+  const cameraRef = useRef<CameraView>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const isActiveRef = useRef(false);
+  const frameLoopRef = useRef<any>(null);
+  const reconnectTimerRef = useRef<any>(null);
+  const startTimerRef = useRef<any>(null);
 
   useEffect(() => {
     // Automatically request camera permissions as soon as it loads if not already granted
@@ -65,6 +83,155 @@ export function VideoAssistanceScreen({ navigation }: Props) {
     }
   }, [isListening, isAssistanceActive, pulseAnim]);
 
+  // Alert Handler: Speeds up Text to Speech & Animates the banner
+  const handleAlertReceived = useCallback((message: string) => {
+    setLastAlert(message);
+    Speech.stop();
+    Speech.speak(message, { language: 'en', rate: 1.0 });
+
+    alertFadeAnim.setValue(0);
+    Animated.timing(alertFadeAnim, {
+      toValue: 1,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
+  }, [alertFadeAnim]);
+
+  // WebSocket Connection Logic with Reconnect capability
+  const connectWebSocket = useCallback(() => {
+    if (!isActiveRef.current) return;
+
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+
+    setConnectionStatus('connecting');
+
+    const ws = new WebSocket(BACKEND_WS_URL);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      if (!isActiveRef.current) {
+        ws.onclose = null;
+        ws.close();
+        return;
+      }
+      setConnectionStatus('connected');
+    };
+
+    ws.onmessage = (event) => {
+      if (!isActiveRef.current) return;
+      let message = '';
+      try {
+        const parsed = JSON.parse(event.data);
+        if (parsed && parsed.type === 'alert' && parsed.message) {
+          message = parsed.message;
+        } else if (typeof event.data === 'string') {
+          message = event.data;
+        }
+      } catch (e) {
+        if (typeof event.data === 'string') {
+          message = event.data;
+        }
+      }
+
+      if (message) {
+        handleAlertReceived(message);
+      }
+    };
+
+    ws.onerror = (e) => {
+      console.warn('WebSocket error:', e);
+      setConnectionStatus('error');
+    };
+
+    ws.onclose = () => {
+      wsRef.current = null;
+      if (isActiveRef.current) {
+        setConnectionStatus('error');
+        if (!reconnectTimerRef.current) {
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            connectWebSocket();
+          }, 3000);
+        }
+      } else {
+        setConnectionStatus('idle');
+      }
+    };
+  }, [handleAlertReceived]);
+
+  // Frame Capture Interval Loop
+  const startFrameLoop = useCallback(() => {
+    if (frameLoopRef.current) {
+      clearInterval(frameLoopRef.current);
+      frameLoopRef.current = null;
+    }
+
+    frameLoopRef.current = setInterval(async () => {
+      if (!isActiveRef.current || !cameraRef.current) return;
+
+      try {
+        const photo = await cameraRef.current.takePictureAsync({
+          quality: 0.3,
+          base64: true,
+          skipProcessing: true,
+        });
+
+        if (photo && photo.base64 && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'frame',
+              image: photo.base64,
+            })
+          );
+        }
+      } catch (e) {
+        console.warn('Frame capture or send error:', e);
+      }
+    }, 250);
+  }, []);
+
+  // Gracefully stop all assistance subsystems
+  const stopAssistance = useCallback(() => {
+    isActiveRef.current = false;
+    setIsAssistanceActive(false);
+
+    if (startTimerRef.current) {
+      clearTimeout(startTimerRef.current);
+      startTimerRef.current = null;
+    }
+
+    if (frameLoopRef.current) {
+      clearInterval(frameLoopRef.current);
+      frameLoopRef.current = null;
+    }
+
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.onerror = null;
+      wsRef.current.onopen = null;
+      wsRef.current.onmessage = null;
+      try {
+        wsRef.current.close();
+      } catch (e) {
+        console.warn('Error closing ws:', e);
+      }
+      wsRef.current = null;
+    }
+
+    Speech.stop();
+    setConnectionStatus('idle');
+    setLastAlert('');
+  }, []);
+
+  // Initiate real-time AI assistance
   const onStartAssistance = useCallback(async () => {
     if (isAssistanceActive) return;
 
@@ -75,11 +242,30 @@ export function VideoAssistanceScreen({ navigation }: Props) {
       console.warn('Voice stop error:', e);
     }
 
+    isActiveRef.current = true;
     setIsAssistanceActive(true);
+
     Speech.speak("Assistant starting. I am now scanning your surroundings.", {
       language: 'en',
     });
-  }, [isAssistanceActive]);
+
+    connectWebSocket();
+
+    if (startTimerRef.current) {
+      clearTimeout(startTimerRef.current);
+    }
+    startTimerRef.current = setTimeout(() => {
+      startTimerRef.current = null;
+      startFrameLoop();
+    }, 1000);
+  }, [isAssistanceActive, connectWebSocket, startFrameLoop]);
+
+  // Separate effect for component unmounting cleanup
+  useEffect(() => {
+    return () => {
+      stopAssistance();
+    };
+  }, [stopAssistance]);
 
   useFocusEffect(
     useCallback(() => {
@@ -177,7 +363,7 @@ export function VideoAssistanceScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <CameraView style={StyleSheet.absoluteFill} facing="back" />
+      <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" />
       <View style={styles.headerAbsolute}>
         <TouchableOpacity style={styles.closeButton} onPress={goBack}>
           <Ionicons name="close" size={24} color={colors.white} />
@@ -189,6 +375,41 @@ export function VideoAssistanceScreen({ navigation }: Props) {
           <View style={[styles.aiBox, { top: '20%', left: '12%' }]} />
           <View style={[styles.aiBox, { top: '45%', left: '28%', width: 140 }]} />
           <Text style={styles.aiLabel}>AI assist overlay active</Text>
+
+          {/* Connection status badge */}
+          <View style={styles.statusBadge}>
+            <View
+              style={[
+                styles.statusDot,
+                {
+                  backgroundColor:
+                    connectionStatus === 'connected'
+                      ? '#4CD964'
+                      : connectionStatus === 'connecting'
+                      ? '#FFCC00'
+                      : connectionStatus === 'error'
+                      ? '#FF3B30'
+                      : '#8E8E93',
+                },
+              ]}
+            />
+            <Text style={styles.statusText}>
+              {connectionStatus === 'connected'
+                ? 'Streaming'
+                : connectionStatus === 'connecting'
+                ? 'Connecting...'
+                : connectionStatus === 'error'
+                ? 'Connection Error'
+                : 'Idle'}
+            </Text>
+          </View>
+
+          {/* Alert banner */}
+          {lastAlert !== '' && (
+            <Animated.View style={[styles.alertBanner, { opacity: alertFadeAnim }]}>
+              <Text style={styles.alertText}>{lastAlert}</Text>
+            </Animated.View>
+          )}
         </View>
       ) : (
         <View style={styles.bottomOverlay}>
@@ -324,5 +545,48 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: 'bold',
   },
+  statusBadge: {
+    position: 'absolute',
+    top: 50,
+    left: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  statusText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  alertBanner: {
+    position: 'absolute',
+    bottom: 40,
+    left: 20,
+    right: 20,
+    backgroundColor: 'rgba(16, 20, 42, 0.85)',
+    borderLeftWidth: 4,
+    borderLeftColor: '#00E5FF',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+  },
+  alertText: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
 });
-
