@@ -47,6 +47,8 @@ export function VideoAssistanceScreen({ navigation }: Props) {
   const frameLoopRef = useRef<any>(null);
   const reconnectTimerRef = useRef<any>(null);
   const startTimerRef = useRef<any>(null);
+  const startAssistanceRef = useRef<any>(null);
+  const isVoiceListeningRef = useRef(false);
 
   useEffect(() => {
     // Automatically request camera permissions as soon as it loads if not already granted
@@ -233,17 +235,19 @@ export function VideoAssistanceScreen({ navigation }: Props) {
 
   // Initiate real-time AI assistance
   const onStartAssistance = useCallback(async () => {
-    if (isAssistanceActive) return;
+    if (isAssistanceActive || isActiveRef.current) return;
+
+    // Set active immediately to prevent duplicate triggers
+    isActiveRef.current = true;
+    setIsAssistanceActive(true);
 
     try {
       await Voice.stop();
+      isVoiceListeningRef.current = false;
       setIsListening(false);
     } catch (e) {
       console.warn('Voice stop error:', e);
     }
-
-    isActiveRef.current = true;
-    setIsAssistanceActive(true);
 
     Speech.speak("Assistant starting. I am now scanning your surroundings.", {
       language: 'en',
@@ -260,6 +264,9 @@ export function VideoAssistanceScreen({ navigation }: Props) {
     }, 1000);
   }, [isAssistanceActive, connectWebSocket, startFrameLoop]);
 
+  // Sync startAssistanceRef with onStartAssistance synchronously during render
+  startAssistanceRef.current = onStartAssistance;
+
   // Separate effect for component unmounting cleanup
   useEffect(() => {
     return () => {
@@ -272,40 +279,56 @@ export function VideoAssistanceScreen({ navigation }: Props) {
       let isActive = true;
 
       const onSpeechResults = (e: SpeechResultsEvent) => {
-        if (!isActive || isAssistanceActive) return;
+        if (!isActive || isActiveRef.current) return;
         const textResults = e.value || [];
-        const detected = textResults.some(
-          (text) => text.toLowerCase().includes('start') || text.includes('ابدأ')
-        );
+        console.log('Voice results recognized:', textResults);
+        const detected = textResults.some((text) => {
+          const normalized = text.trim().toLowerCase();
+          return normalized.includes('start') || normalized.includes('ابدأ');
+        });
         if (detected) {
-          onStartAssistance();
+          console.log('Voice command keyword matched, triggering startAssistance...');
+          if (startAssistanceRef.current) {
+            startAssistanceRef.current();
+          } else {
+            console.warn('startAssistanceRef.current is not initialized');
+          }
         }
       };
 
       const onSpeechError = (e: SpeechErrorEvent) => {
-        // Restart listening if there's a timeout/error and we are not active yet
-        if (isActive && !isAssistanceActive) {
-          startListening();
-        } else {
-          console.warn('Voice recognition error:', e.error);
+        console.warn('Voice recognition error:', e.error);
+        isVoiceListeningRef.current = false;
+        setIsListening(false);
+        // Restart listening if there's a timeout/error and we are not active yet, with a 1-second delay to prevent rapid restart loops
+        if (isActive && !isActiveRef.current) {
+          setTimeout(() => {
+            startListening();
+          }, 1000);
         }
       };
 
       const onSpeechEnd = () => {
-        // Restart listening to keep it active
-        if (isActive && !isAssistanceActive) {
-          startListening();
+        isVoiceListeningRef.current = false;
+        setIsListening(false);
+        // Restart listening to keep it active, with a 1-second delay to prevent rapid restart loops
+        if (isActive && !isActiveRef.current) {
+          setTimeout(() => {
+            startListening();
+          }, 1000);
         }
       };
 
       const startListening = async () => {
-        if (!isActive || isAssistanceActive) return;
+        if (!isActive || isActiveRef.current || isVoiceListeningRef.current) return;
+        isVoiceListeningRef.current = true;
+        setIsListening(true);
         try {
-          // You could also try 'ar-SA' if Arabic is the primary language
+          console.log('Voice listening started...');
           await Voice.start('en-US');
-          setIsListening(true);
         } catch (e) {
           console.warn('Voice start error:', e);
+          isVoiceListeningRef.current = false;
           setIsListening(false);
         }
       };
@@ -315,18 +338,19 @@ export function VideoAssistanceScreen({ navigation }: Props) {
       Voice.onSpeechError = onSpeechError;
       Voice.onSpeechEnd = onSpeechEnd;
 
-      if (!isAssistanceActive) {
+      if (!isActiveRef.current) {
         startListening();
       }
 
       return () => {
         isActive = false;
+        isVoiceListeningRef.current = false;
         Voice.destroy()
           .then(() => Voice.removeAllListeners())
           .catch((e) => console.warn('Voice destroy error:', e));
         setIsListening(false);
       };
-    }, [isAssistanceActive, onStartAssistance])
+    }, [isAssistanceActive])
   );
 
   if (!permission) {
